@@ -1,5 +1,8 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import { useAuth } from "@/hooks/use-auth";
+import { supabase } from "@/integrations/supabase/client";
+import { useQueryClient } from "@tanstack/react-query";
 
 const nav = [
   { to: "/", label: "Home" },
@@ -9,6 +12,10 @@ const nav = [
 ] as const;
 
 export function SiteHeader() {
+  const {user,ready,admin} = useAuth();
+  const queryClient=useQueryClient();
+  const navigate=useNavigate();
+  async function logout(){await queryClient.cancelQueries();queryClient.clear();await supabase.auth.signOut();await navigate({to:"/auth",replace:true});}
   const [open, setOpen] = useState(false);
   return (
     <header className="sticky top-0 z-50 backdrop-blur-xl bg-background/70 border-b border-border">
@@ -30,8 +37,9 @@ export function SiteHeader() {
             </Link>
           ))}
         </nav>
-        <div className="flex items-center gap-3">
-          <Link to="/inventory" className="hidden sm:inline-flex items-center gap-1.5 bg-primary text-primary-foreground font-semibold px-5 py-2.5 rounded-lg text-sm hover:opacity-90 transition-opacity glow-primary">
+        <div className="flex items-center gap-2 text-xs sm:text-sm">
+          {ready && (user ? <><Link to="/account" className="text-accent font-semibold">My account</Link>{admin && <Link to="/admin" className="text-accent font-semibold">Admin</Link>}<button onClick={()=>void logout()} className="px-2 py-2 text-muted-foreground">Sign out</button></> : <Link to="/auth" className="text-accent font-semibold">Sign in</Link>)}
+          <Link to="/inventory" className="hidden lg:inline-flex items-center gap-1.5 bg-primary text-primary-foreground font-semibold px-5 py-2.5 rounded-lg text-sm hover:opacity-90 transition-opacity glow-primary">
             Browse cars
             <span aria-hidden>→</span>
           </Link>

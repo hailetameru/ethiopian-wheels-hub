@@ -2,10 +2,15 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
 import { CarCard } from "@/components/CarCard";
-import { cars } from "@/data/cars";
+import { useSuspenseQuery } from "@tanstack/react-query";
+import { carsOptions } from "@/lib/shop-queries";
+import { LoadError, Missing } from "@/components/ShopUI";
 import heroImg from "@/assets/hero-car.jpg";
 
 export const Route = createFileRoute("/")({
+  loader: ({context}) => context.queryClient.ensureQueryData(carsOptions()),
+  errorComponent: LoadError,
+  notFoundComponent: Missing,
   component: Index,
   head: () => ({
     meta: [
@@ -18,7 +23,8 @@ export const Route = createFileRoute("/")({
 });
 
 function Index() {
-  const featured = cars.slice(0, 3);
+  const {data} = useSuspenseQuery(carsOptions());
+  const featured = data.cars.slice(0, 3);
   const stats = [
     { v: "500+", l: "Cars sold" },
     { v: "50+", l: "Brands" },
@@ -32,7 +38,7 @@ function Index() {
         {/* HERO */}
         <section className="relative overflow-hidden">
           <div className="absolute inset-0 -z-10">
-            <img src={heroImg} alt="" width={1600} height={900} className="w-full h-full object-cover opacity-40" />
+            <img src={heroImg} alt="" fetchPriority="high" width={1600} height={900} className="w-full h-full object-cover opacity-40" />
             <div className="absolute inset-0 bg-gradient-to-r from-background via-background/85 to-background/30" />
             <div className="absolute inset-0 bg-gradient-to-t from-background to-transparent" />
           </div>

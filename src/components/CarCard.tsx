@@ -1,17 +1,19 @@
-import { type Car, formatETB } from "@/data/cars";
+import { type Car, formatETB, carImage } from "@/data/cars";
+
+import { Link } from "@tanstack/react-router";
 
 export function CarCard({ car }: { car: Car }) {
   return (
     <article className="card-surface rounded-2xl overflow-hidden group hover:-translate-y-1 transition-all duration-300 hover:border-primary/50">
       <div className="relative aspect-[4/3] overflow-hidden bg-secondary">
-        <img
-          src={car.image}
+        {carImage(car) ? <img
+          src={carImage(car)}
           alt={`${car.brand} ${car.name}`}
           loading="lazy"
           width={800}
           height={600}
           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-        />
+        /> : <div className="w-full h-full grid place-items-center text-muted-foreground">Image coming soon</div>}
         {car.badge && (
           <span className="absolute top-3 left-3 bg-primary text-primary-foreground text-xs font-semibold px-2.5 py-1 rounded-md">
             {car.badge}
@@ -36,9 +38,9 @@ export function CarCard({ car }: { car: Car }) {
               {formatETB(car.price)} <span className="text-xs text-muted-foreground font-sans">ETB</span>
             </p>
           </div>
-          <button className="text-xs font-semibold px-3 py-2 rounded-md bg-secondary hover:bg-primary hover:text-primary-foreground transition-colors">
+          <Link to="/cars/$carId" params={{carId:car.id}} className="text-xs font-semibold px-3 py-2 rounded-md bg-secondary hover:bg-primary hover:text-primary-foreground transition-colors">
             View →
-          </button>
+          </Link>
         </div>
       </div>
     </article>

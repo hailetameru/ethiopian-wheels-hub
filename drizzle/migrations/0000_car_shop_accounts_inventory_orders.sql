@@ -1,0 +1,46 @@
+CREATE TYPE public.app_role AS ENUM ('admin','user');
+CREATE TABLE public.user_roles (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE, role public.app_role NOT NULL, UNIQUE(user_id,role));
+GRANT SELECT ON public.user_roles TO authenticated; GRANT ALL ON public.user_roles TO service_role;
+ALTER TABLE public.user_roles ENABLE ROW LEVEL SECURITY;
+CREATE FUNCTION public.has_role(_user_id uuid,_role public.app_role) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=public AS $$ SELECT EXISTS(SELECT 1 FROM public.user_roles WHERE user_id=_user_id AND role=_role) $$;
+REVOKE EXECUTE ON FUNCTION public.has_role(uuid,public.app_role) FROM public,anon; GRANT EXECUTE ON FUNCTION public.has_role(uuid,public.app_role) TO authenticated,service_role;
+CREATE POLICY roles_read ON public.user_roles FOR SELECT TO authenticated USING(user_id=(select auth.uid()) OR (select public.has_role((select auth.uid()),'admin')));
+CREATE TABLE public.profiles (id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE, display_name text NOT NULL DEFAULT '' CHECK(length(display_name)<=100), email text NOT NULL DEFAULT '', phone text NOT NULL DEFAULT '' CHECK(length(phone)<=30), region text NOT NULL DEFAULT '' CHECK(length(region)<=100), active boolean NOT NULL DEFAULT true, created_at timestamptz NOT NULL DEFAULT now());
+GRANT SELECT,UPDATE ON public.profiles TO authenticated; GRANT ALL ON public.profiles TO service_role;
+ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
+CREATE POLICY profiles_read ON public.profiles FOR SELECT TO authenticated USING(id=(select auth.uid()) OR (select public.has_role((select auth.uid()),'admin')));
+CREATE POLICY profiles_edit ON public.profiles FOR UPDATE TO authenticated USING(id=(select auth.uid()) OR (select public.has_role((select auth.uid()),'admin'))) WITH CHECK(id=(select auth.uid()) OR (select public.has_role((select auth.uid()),'admin')));
+CREATE FUNCTION public.create_customer_profile() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$ BEGIN INSERT INTO public.profiles(id,email,display_name) VALUES(NEW.id,coalesce(NEW.email,''),left(coalesce(NEW.raw_user_meta_data->>'display_name',NEW.raw_user_meta_data->>'full_name',''),100)); RETURN NEW; END $$;
+CREATE TRIGGER create_customer_profile AFTER INSERT ON auth.users FOR EACH ROW EXECUTE FUNCTION public.create_customer_profile();
+CREATE FUNCTION public.protect_profile_admin_fields() RETURNS trigger LANGUAGE plpgsql SET search_path=public AS $$ BEGIN IF (NEW.active IS DISTINCT FROM OLD.active OR NEW.email IS DISTINCT FROM OLD.email) AND NOT public.has_role((select auth.uid()),'admin') THEN RAISE EXCEPTION 'Only administrators can change account status or email'; END IF; RETURN NEW; END $$;
+CREATE TRIGGER protect_profile BEFORE UPDATE ON public.profiles FOR EACH ROW EXECUTE FUNCTION public.protect_profile_admin_fields();
+CREATE TABLE public.cars (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text NOT NULL CHECK(length(name) BETWEEN 1 AND 100), brand text NOT NULL CHECK(length(brand) BETWEEN 1 AND 80), year integer NOT NULL CHECK(year BETWEEN 1900 AND 2100), km integer NOT NULL DEFAULT 0 CHECK(km>=0), transmission text NOT NULL DEFAULT 'Automatic' CHECK(transmission IN ('Automatic','Manual')), fuel text NOT NULL DEFAULT 'Petrol' CHECK(fuel IN ('Petrol','Diesel','Hybrid','Electric')), price numeric(15,2) NOT NULL CHECK(price>0), description text NOT NULL DEFAULT '' CHECK(length(description)<=4000), condition text NOT NULL DEFAULT 'Used' CHECK(condition IN ('New','Used')), body_type text NOT NULL DEFAULT 'SUV' CHECK(body_type IN ('SUV','Sedan','Hatchback','Pickup')), image_key text NOT NULL DEFAULT '', image_path text NOT NULL DEFAULT '', badge text NOT NULL DEFAULT '', available boolean NOT NULL DEFAULT true, created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX cars_filter_idx ON public.cars(available,brand,condition,year,price,id);
+GRANT SELECT ON public.cars TO anon; GRANT SELECT,INSERT,UPDATE,DELETE ON public.cars TO authenticated; GRANT ALL ON public.cars TO service_role;
+ALTER TABLE public.cars ENABLE ROW LEVEL SECURITY;
+CREATE POLICY cars_anon_read ON public.cars FOR SELECT TO anon USING(available);
+CREATE POLICY cars_read ON public.cars FOR SELECT TO authenticated USING(available OR (select public.has_role((select auth.uid()),'admin')));
+CREATE POLICY cars_add ON public.cars FOR INSERT TO authenticated WITH CHECK((select public.has_role((select auth.uid()),'admin')));
+CREATE POLICY cars_edit ON public.cars FOR UPDATE TO authenticated USING((select public.has_role((select auth.uid()),'admin'))) WITH CHECK((select public.has_role((select auth.uid()),'admin')));
+CREATE POLICY cars_delete ON public.cars FOR DELETE TO authenticated USING((select public.has_role((select auth.uid()),'admin')));
+CREATE TABLE public.orders (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid NOT NULL REFERENCES public.profiles(id), car_id uuid REFERENCES public.cars(id) ON DELETE SET NULL, car_name text NOT NULL, price_etb numeric(15,2) NOT NULL, customer_name text NOT NULL CHECK(length(customer_name) BETWEEN 2 AND 100), phone text NOT NULL CHECK(phone ~ '^(\+251[79][0-9]{8}|0[79][0-9]{8})$'), region text NOT NULL CHECK(region IN ('Addis Ababa','Afar','Amhara','Benishangul-Gumuz','Central Ethiopia','Dire Dawa','Gambela','Harari','Oromia','Sidama','Somali','South Ethiopia','South West Ethiopia','Tigray')), order_type text NOT NULL CHECK(order_type IN ('Book','Buy')), payment_method text NOT NULL CHECK(payment_method IN ('Cash','Bank transfer','Telebirr','CBE Birr')), status text NOT NULL DEFAULT 'Pending' CHECK(status IN ('Pending','Confirmed','Completed','Cancelled')), created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX orders_user_date_idx ON public.orders(user_id,created_at DESC,id); CREATE INDEX orders_car_idx ON public.orders(car_id);
+GRANT SELECT,INSERT,UPDATE,DELETE ON public.orders TO authenticated; GRANT ALL ON public.orders TO service_role;
+ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY;
+CREATE POLICY orders_read ON public.orders FOR SELECT TO authenticated USING(user_id=(select auth.uid()) OR (select public.has_role((select auth.uid()),'admin')));
+CREATE POLICY orders_add ON public.orders FOR INSERT TO authenticated WITH CHECK(user_id=(select auth.uid()) AND status='Pending' AND EXISTS(SELECT 1 FROM public.profiles WHERE id=(select auth.uid()) AND active));
+CREATE POLICY orders_edit ON public.orders FOR UPDATE TO authenticated USING((select public.has_role((select auth.uid()),'admin'))) WITH CHECK((select public.has_role((select auth.uid()),'admin')));
+CREATE POLICY orders_delete ON public.orders FOR DELETE TO authenticated USING((select public.has_role((select auth.uid()),'admin')));
+CREATE FUNCTION public.set_order_snapshot() RETURNS trigger LANGUAGE plpgsql SET search_path=public AS $$ DECLARE c public.cars; BEGIN SELECT * INTO c FROM public.cars WHERE id=NEW.car_id AND available FOR SHARE; IF NOT FOUND THEN RAISE EXCEPTION 'This car is no longer available'; END IF; NEW.car_name:=c.brand || ' ' || c.name; NEW.price_etb:=c.price; NEW.status:='Pending'; RETURN NEW; END $$;
+CREATE TRIGGER order_snapshot BEFORE INSERT ON public.orders FOR EACH ROW EXECUTE FUNCTION public.set_order_snapshot();
+CREATE POLICY car_images_add ON storage.objects FOR INSERT TO authenticated WITH CHECK(bucket_id='car-images' AND (select public.has_role((select auth.uid()),'admin')));
+CREATE POLICY car_images_edit ON storage.objects FOR UPDATE TO authenticated USING(bucket_id='car-images' AND (select public.has_role((select auth.uid()),'admin'))) WITH CHECK(bucket_id='car-images' AND (select public.has_role((select auth.uid()),'admin')));
+CREATE POLICY car_images_delete ON storage.objects FOR DELETE TO authenticated USING(bucket_id='car-images' AND (select public.has_role((select auth.uid()),'admin')));
+CREATE POLICY car_images_read ON storage.objects FOR SELECT TO anon,authenticated USING(bucket_id='car-images');
+INSERT INTO public.cars (name,brand,year,km,transmission,fuel,price,description,condition,body_type,image_key,badge) VALUES
+('Land Cruiser Prado','Toyota',2022,15000,'Automatic','Diesel',7850000,'Demonstration listing. Spacious four-wheel-drive SUV. Contact the shop to confirm actual availability and specifications.','Used','SUV','prado','Demo'),
+('GLE 350','Mercedes-Benz',2023,8000,'Automatic','Petrol',9500000,'Demonstration listing. A premium SUV with a comfortable interior. Images and pricing are illustrative.','Used','SUV','gle','Demo'),
+('Corolla','Toyota',2019,62000,'Automatic','Petrol',1850000,'Demonstration listing. Practical everyday sedan. Confirm actual availability with the shop.','Used','Sedan','corolla','Demo'),
+('Tucson','Hyundai',2021,34000,'Automatic','Petrol',3200000,'Demonstration listing. Family SUV. Images and specifications are illustrative.','Used','SUV','tucson','Demo'),
+('Patrol Y62','Nissan',2021,22000,'Automatic','Petrol',6600000,'Demonstration listing. Large SUV for long journeys. Confirm real details before ordering.','Used','SUV','patrol','Demo'),
+('Vitara','Suzuki',2020,0,'Manual','Petrol',2150000,'Demonstration listing. Compact SUV. This new-condition example is illustrative, not verified stock.','New','SUV','vitara','Demo');

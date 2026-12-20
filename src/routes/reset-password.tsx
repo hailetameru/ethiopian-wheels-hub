@@ -1,0 +1,10 @@
+import {createFileRoute} from '@tanstack/react-router';
+import {useEffect,useState} from 'react';
+import {supabase} from '@/integrations/supabase/client';
+import {ShopPage,PageTitle,Field,inputClass,buttonClass,pageHead} from '@/components/ShopUI';
+import {errorText} from '@/lib/shop-schema';
+import {z} from 'zod';
+export const Route=createFileRoute('/reset-password')({component:Reset,head:()=>pageHead('Reset password','Set a new password using your email recovery link.')});
+function Reset(){const [recovery,setRecovery]=useState(false);const [message,setMessage]=useState('');const [busy,setBusy]=useState(false);useEffect(()=>{const hash=new URLSearchParams(window.location.hash.slice(1));setRecovery(hash.get('type')==='recovery');const {data:{subscription}}=supabase.auth.onAuthStateChange(event=>{if(event==='PASSWORD_RECOVERY')setRecovery(true);});return()=>subscription.unsubscribe();},[]);
+ return <ShopPage><div className="max-w-lg mx-auto"><PageTitle label="Account recovery" title="Choose a new password"/>{recovery?<form className="card-surface p-8 rounded-2xl space-y-5" onSubmit={async e=>{e.preventDefault();setBusy(true);try{const fd=new FormData(e.currentTarget);const password=z.string().min(8).max(128).parse(fd.get('password'));if(password!==fd.get('confirm'))throw new Error('Passwords do not match.');const {error}=await supabase.auth.updateUser({password});if(error)throw error;setMessage('Your password has been updated.');}catch(err){setMessage(errorText(err));}finally{setBusy(false);}}}><Field label="New password"><input name="password" type="password" minLength={8} maxLength={128} required className={inputClass}/></Field><Field label="Confirm password"><input name="confirm" type="password" required className={inputClass}/></Field><button className={buttonClass} disabled={busy}>Update password</button></form>:<p>Open the password recovery link from your email. You can request a new link on the sign-in page.</p>}<p role="status" className="mt-4">{message}</p></div></ShopPage>;
+}
